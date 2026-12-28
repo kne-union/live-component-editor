@@ -32,6 +32,7 @@ import {
   MenuUnfoldOutlined,
   ArrowUpOutlined,
   SelectOutlined,
+  CloseOutlined,
   EllipsisOutlined,
   DownloadOutlined,
   DownOutlined,
@@ -314,8 +315,22 @@ const LiveComponentEditorCore = withLocale(
         const [saveAsOpen, setSaveAsOpen] = useState(false);
         const [contentShareOpen, setContentShareOpen] = useState(false);
         const [treeRefreshToken, setTreeRefreshToken] = useState(0);
-        const [sitesCollapsed, setSitesCollapsed] = useState(false);
-        const [aiCollapsed, setAiCollapsed] = useState(false);
+        const [sitesCollapsed, setSitesCollapsed] = useState(true);
+        const [aiCollapsed, setAiCollapsed] = useState(true);
+        const sitesPointerEventRef = useRef(null);
+        // 站点面板内部（含其弹出的下拉、弹窗）的点击不收起面板
+        const handleSitesInsidePointerDown = useRefCallback(event => {
+          sitesPointerEventRef.current = event.nativeEvent;
+        });
+        const handleSitesOutsidePointerDown = useRefCallback(event => {
+          const nativeEvent = event.nativeEvent;
+          // 等捕获阶段经过站点面板后再判断
+          queueMicrotask(() => {
+            if (sitesPointerEventRef.current !== nativeEvent) {
+              setSitesCollapsed(true);
+            }
+          });
+        });
         const isMobile = useIsMobile();
         // 移动端侧栏改为抽屉，默认关闭，与桌面端折叠状态互不影响
         const [mobileSitesOpen, setMobileSitesOpen] = useState(false);
@@ -992,6 +1007,14 @@ const LiveComponentEditorCore = withLocale(
           editor.focus?.();
         });
 
+        const handleClearSelection = useRefCallback(event => {
+          event?.stopPropagation?.();
+          event?.preventDefault?.();
+          clearLocateOverlays();
+          setSelectedSource(null);
+          setLimitToSelection(false);
+        });
+
         const handleCodeEditorMount = useRefCallback(({ editor }) => {
           cursorDisposableRef.current?.dispose?.();
           if (!editor?.onDidChangeCursorPosition) {
@@ -1261,6 +1284,15 @@ const LiveComponentEditorCore = withLocale(
                             icon={<SelectOutlined />}
                             aria-label={formatMessage({ id: 'SelectInEditor' })}
                             onClick={handleSelectInEditor}
+                          />
+                        </Tooltip>
+                        <Tooltip title={formatMessage({ id: 'ClearSelection' })} getPopupContainer={getPopupContainer}>
+                          <Button
+                            type="primary"
+                            size="small"
+                            icon={<CloseOutlined />}
+                            aria-label={formatMessage({ id: 'ClearSelection' })}
+                            onClick={handleClearSelection}
                           />
                         </Tooltip>
                       </Space.Compact>
@@ -1565,7 +1597,12 @@ const LiveComponentEditorCore = withLocale(
 
         return (
           <>
-            <div ref={editorRootRef} className={editorRootClassName} onKeyDownCapture={handleHistoryKeyDown}>
+            <div
+              ref={editorRootRef}
+              className={editorRootClassName}
+              onKeyDownCapture={handleHistoryKeyDown}
+              onPointerDownCapture={enableSites && !isMobile && !sitesCollapsed ? handleSitesOutsidePointerDown : undefined}
+            >
               {enableSites && isMobile ? (
                 <>
                   <div className={style['sites-main']}>{livePackage ? packageWorkspace : editorTabs}</div>
@@ -1603,26 +1640,28 @@ const LiveComponentEditorCore = withLocale(
                 </>
               ) : enableSites ? (
                 <>
+                  <div className={style['sites-rail']}>
+                    <Tooltip title={formatMessage({ id: 'SitesExpand' })} getPopupContainer={getPopupContainer}>
+                      <Button
+                        type="text"
+                        size="small"
+                        className={style['sites-toggle']}
+                        icon={<MenuUnfoldOutlined />}
+                        aria-label={formatMessage({ id: 'SitesExpand' })}
+                        onClick={() => setSitesCollapsed(false)}
+                      />
+                    </Tooltip>
+                  </div>
+                  {/* 收起时保持挂载，AI 面板依赖站点面板上报的当前站点 */}
                   <aside
-                    className={`${style['sites-aside']}${sitesCollapsed ? ` ${style['sites-aside-collapsed']}` : ''}`}
-                    style={sitesCollapsed ? undefined : { width: sitesPanelWidth }}
+                    onPointerDownCapture={handleSitesInsidePointerDown}
+                    className={classnames(style['sites-aside'], !sitesCollapsed && style['is-open'])}
+                    style={{ width: sitesPanelWidth }}
+                    aria-hidden={sitesCollapsed}
                   >
-                    {!sitesCollapsed ? (
-                      <div className={style['sites-aside-body']}>
-                        {renderSitePanel({ onOpenFile: handleOpenFile, onCollapse: () => setSitesCollapsed(true) })}
-                      </div>
-                    ) : (
-                      <Tooltip title={formatMessage({ id: 'SitesExpand' })} getPopupContainer={getPopupContainer}>
-                        <Button
-                          type="text"
-                          size="small"
-                          className={style['sites-toggle']}
-                          icon={<MenuUnfoldOutlined />}
-                          aria-label={formatMessage({ id: 'SitesExpand' })}
-                          onClick={() => setSitesCollapsed(false)}
-                        />
-                      </Tooltip>
-                    )}
+                    <div className={style['sites-aside-body']}>
+                      {renderSitePanel({ onOpenFile: handleOpenFile, onCollapse: () => setSitesCollapsed(true) })}
+                    </div>
                   </aside>
                   <div className={style['sites-main']}>{livePackage ? packageWorkspace : editorTabs}</div>
                   {showAiPanel && !aiCollapsed ? (
