@@ -22,6 +22,7 @@
 | packageInfo | `{ name, displayName, version, description, remotes }` | - | 注入 `.live` 包信息，覆盖 `manifest.json` 中的同名字段；未传的字段保持原值 |
 | history | boolean \| object | true | 编辑历史。`false` 关闭；不传或 `true` 时，已打开的站点文件优先写入该站点，站点没有历史接口或尚未保存成文件时写入 `localStorage`；传入对象时使用该存储，需提供 `list`、`get`、`append`、`remove`、`clear` |
 | readOnly | boolean | false | 只读。代码、参数、组件域和包内文件不可改，新建、保存、导入、撤销和恢复历史不可用；预览、切换视图、复制和下载仍可用 |
+| renderModal | function(props) | antd Modal | 自定义弹窗外壳，作用于 `.live` 包信息、样式引用、站点面板、另存为、内容地址及删除确认弹窗。表单弹窗接收 `@kne/form-info` FormModal 宿主协议，其余弹窗接收 antd `Modal` 属性（`open`、`title`、`children`、`onOk`、`onCancel`、`footer`、`confirmLoading`、`okButtonProps` 等） |
 
 打开 `.live` 后，编辑器展示包内文件树、源码与实时预览。`.jsx`、`.js`、`.css`、`.scss` 只能新建在 `src` 下：`.jsx` 会作为子组件写入对应层的 `components`，`.js` 会作为工具写入 `dependencies`，`.css` / `.scss` 会写入 `styles`，以下划线开头的 `.scss` 写入 `styleDependencies`，只供其他样式引用；新建的样式会自动由组件引用，依次匹配同名组件、发起新建的组件和所在目录的组件。包内还可以放 JSON、SVG、文本和图片：可新建 `.json` / `.svg`，也可在新建文件面板或文件树菜单里上传到对应目录；这些文件不写入清单。各层源码都可使用 `assets.url(path)`、`assets.text(path)`、`assets.json(path)`，路径相对包根。样式里指向包内文件的相对 `url(...)` 会在预览时换成可显示的地址。图片在编辑器中预览，不按文本编辑。`manifest.json` 只读，名称、描述、版本、远程源通过文件树顶部的设置按钮修改，由 `packageInfo` 传入的字段不可修改，打开组件入口 `.jsx` 时，代码上方可切换「组件参数」「组件域」「组件内容」，参数和组件域写回该组件自己的定义，「引用参考」列出该组件可用的参数、组件和工具；`.scss` 文件菜单的「添加引用」用于选择要用 `@use` 引入的其他 `.scss`，`@use` 的文件会自动声明到对应组件，打开 `.scss` 时，顶部「引用参考」列出引用它的组件和可用 `@use` 引入的样式；工具库由 `libs` 注入，新建包和组件时自动声明，界面不提供修改；重命名或删除文件时，描述文件中的引用会同步更新。`getValue` / `onChange` 输出 `LIVEPKG1:` 包装字符串。站点文件按类型区分扩展名：单文件组件为 `.jsx`，多文件包为 `.live`，新建时选择类型，另存为时按当前内容自动使用对应扩展名。新建按钮创建空白包；下载按钮会把当前包（或由旧配置生成的包）导出为 `.live` ZIP。
 
@@ -150,3 +151,11 @@
 - 函数类型参数仅支持占位符，无法编辑实际函数内容
 - 组件代码会自动包装在 ErrorBoundary 中进行错误保护
 - 支持使用 props.* 和 scope.* 中的变量和组件
+
+### 其他导出
+
+| 名称 | 类型 | 说明 |
+| --- | --- | --- |
+| `SiteFilePanel` | 组件 | 站点文件面板，已内置语言包，支持 `renderModal` |
+| `SaveAsModal` | 组件 | 站点另存为弹窗，已内置语言包，支持 `renderModal` |
+| `createSiteApi` / `isLocalStorageHost` / `writeEditorSelection` 等 | 函数 | 站点读写接口与站点选择缓存工具 |
