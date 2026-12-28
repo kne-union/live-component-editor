@@ -10,7 +10,9 @@ import {
   injectPackageInfo,
   FormInfo,
   PureGlobal,
-  getLibs
+  getLibs,
+  getPreset,
+  resolveModule
 } from '@kne/live-package';
 import { useGlobalContext, usePreset } from '@kne/global-context';
 import SimpleBar from 'simplebar-react';
@@ -158,15 +160,30 @@ const normalizeScopeRows = rows =>
     {}
   );
 
+const PURE_GLOBAL_TOKEN = 'components-core:Global@PureGlobal';
+
 const SafeRender = ({ children }) => {
   const { global = {} } = useGlobalContext() || {};
   const preset = usePreset() || {};
   const containerRef = useRef(null);
   const rootRef = useRef(null);
+  const useExternal = !!getPreset().externalModules?.includes(PURE_GLOBAL_TOKEN);
+  const [Global, setGlobal] = useState(() => (useExternal ? null : PureGlobal));
+
+  useEffect(() => {
+    if (!useExternal) return undefined;
+    let cancelled = false;
+    resolveModule(PURE_GLOBAL_TOKEN)
+      .then(module => !cancelled && setGlobal(() => module))
+      .catch(() => !cancelled && setGlobal(() => PureGlobal));
+    return () => {
+      cancelled = true;
+    };
+  }, [useExternal]);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || !Global) return;
 
     if (!rootRef.current) {
       const dom = document.createElement('div');
@@ -175,11 +192,11 @@ const SafeRender = ({ children }) => {
     }
 
     rootRef.current.render(
-      <PureGlobal preset={Object.assign({}, preset, { locale: global.locale })} themeToken={global.themeToken}>
+      <Global preset={Object.assign({}, preset, { locale: global.locale })} themeToken={global.themeToken}>
         {children}
-      </PureGlobal>
+      </Global>
     );
-  }, [children, global.locale, global.themeToken, PureGlobal]);
+  }, [children, global.locale, global.themeToken, Global]);
 
   useEffect(() => {
     return () => {
@@ -1507,6 +1524,7 @@ const LiveComponentEditorCore = withLocale(
             refreshToken={treeRefreshToken}
             onCollapse={onCollapse}
             readOnly={readOnly}
+            renderModal={renderModal}
           />
         );
 
@@ -1635,6 +1653,7 @@ const LiveComponentEditorCore = withLocale(
             </div>
             {enableSites && (
               <SaveAsModal
+                renderModal={renderModal}
                 open={saveAsOpen}
                 defaultName={`untitled${fileExtension}`}
                 sites={mergedSites}
@@ -1645,6 +1664,7 @@ const LiveComponentEditorCore = withLocale(
             )}
             {enableSites && (
               <ContentShareModal
+                renderModal={renderModal}
                 open={contentShareOpen}
                 siteHost={currentFile?.siteHost}
                 fileId={currentFile?.id}
@@ -1675,4 +1695,8 @@ LiveComponentEditor.uninstallAiSiteMock = uninstallAiSiteMock;
 LiveComponentEditor.AI_MOCK_HOST = AI_MOCK_HOST;
 
 export { installAiSiteMock, uninstallAiSiteMock, AI_MOCK_HOST };
+export * from './siteApi';
+const LocalizedSiteFilePanel = withLocale(SiteFilePanel);
+const LocalizedSaveAsModal = withLocale(SaveAsModal);
+export { LocalizedSiteFilePanel as SiteFilePanel, LocalizedSaveAsModal as SaveAsModal };
 export default LiveComponentEditor;

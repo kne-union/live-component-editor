@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Flex, Input, Modal, Segmented, Select, Space, Spin, Tooltip, Typography, Dropdown } from 'antd';
+import { App, Button, Flex, Input, Segmented, Select, Space, Spin, Tooltip, Typography, Dropdown } from 'antd';
 import {
   FolderAddOutlined,
   FileAddOutlined,
@@ -40,6 +40,7 @@ import {
   writeEditorSelection,
   writeUserSites
 } from './siteApi';
+import { LiveModal, useLiveConfirm } from '@kne/live-package';
 import ContentShareModal from './ContentShareModal';
 import style from './style.module.scss';
 
@@ -107,10 +108,12 @@ const SiteFilePanel = ({
   // 新建文件时可选的类型：[{ key, label, icon, defaultName, extension, renderFields({ value, onChange }), getContent(value) }]
   fileTypes = null,
   onCollapse,
-  readOnly = false
+  readOnly = false,
+  renderModal
 }) => {
   const { formatMessage } = useIntl();
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
+  const modal = useLiveConfirm(renderModal);
   const storageKey = String(userSitesStorageKey || '').trim() || DEFAULT_USER_SITES_STORAGE_KEY;
   const [userSites, setUserSites] = useState(() => readUserSites(storageKey));
   const [activeHost, setActiveHost] = useState(() => {
@@ -907,7 +910,8 @@ const SiteFilePanel = ({
         </div>
       </Flex>
 
-      <Modal
+      <LiveModal
+        renderModal={renderModal}
         title={
           createModal?.parentName
             ? formatMessage({ id: createModal?.type === 'directory' ? 'CreateFolderUnder' : 'CreateFileUnder' }, { name: createModal.parentName })
@@ -945,9 +949,10 @@ const SiteFilePanel = ({
               })
             : null}
         </Flex>
-      </Modal>
+      </LiveModal>
 
-      <Modal
+      <LiveModal
+        renderModal={renderModal}
         title={formatMessage({ id: 'MenuRename' })}
         open={!!renameModal}
         onCancel={() => setRenameModal(null)}
@@ -960,9 +965,10 @@ const SiteFilePanel = ({
           placeholder={formatMessage({ id: 'NamePlaceholder' })}
           onPressEnter={handleRenameConfirm}
         />
-      </Modal>
+      </LiveModal>
 
-      <Modal
+      <LiveModal
+        renderModal={renderModal}
         title={formatMessage({ id: 'MoveToTitle' }, { name: moveModal?.name || '' })}
         open={!!moveModal}
         onCancel={() => setMoveModal(null)}
@@ -979,9 +985,10 @@ const SiteFilePanel = ({
             style={{ width: '100%' }}
           />
         </Flex>
-      </Modal>
+      </LiveModal>
 
-      <Modal
+      <LiveModal
+        renderModal={renderModal}
         title={formatMessage({ id: siteModal?.mode === 'edit' ? 'MenuEditSite' : 'MenuAddSite' })}
         open={!!siteModal}
         onCancel={() => setSiteModal(null)}
@@ -1001,7 +1008,7 @@ const SiteFilePanel = ({
             onPressEnter={handleSiteModalConfirm}
           />
         </Flex>
-      </Modal>
+      </LiveModal>
 
       <ContentShareModal
         open={!!contentShareModal}
@@ -1009,13 +1016,15 @@ const SiteFilePanel = ({
         fileId={contentShareModal?.fileId}
         fileName={contentShareModal?.fileName}
         transformContentUrl={transformContentUrl}
+        renderModal={renderModal}
         onCancel={() => setContentShareModal(null)}
       />
+      {modal.holder}
     </div>
   );
 };
 
-export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.jsx', onCancel, onOk }) => {
+export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.jsx', renderModal, onCancel, onOk }) => {
   const { formatMessage } = useIntl();
   const { message } = App.useApp();
   const [host, setHost] = useState(defaultHost || sites[0]?.host);
@@ -1079,7 +1088,8 @@ export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.
   );
 
   return (
-    <Modal
+    <LiveModal
+      renderModal={renderModal}
       title={formatMessage({ id: 'SaveAs' })}
       open={open}
       confirmLoading={loading}
@@ -1114,7 +1124,7 @@ export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.
         <Select value={parentId} options={dirOptions.map(item => ({ value: item.id, label: item.label }))} onChange={setParentId} loading={loading} />
         <Input value={name} onChange={e => setName(e.target.value)} placeholder={formatMessage({ id: 'NamePlaceholder' })} />
       </Flex>
-    </Modal>
+    </LiveModal>
   );
 };
 
