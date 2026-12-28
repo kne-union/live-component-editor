@@ -626,7 +626,7 @@ const AiExample = () => {
         message="AI Mock 站点（无需后端）"
         description={
           <span>
-            已拦截 <code>{MOCK_HOST}</code>。右侧 AI 面板应直接出现；可打开左侧「AI Demo」再试生成，或直接对编辑器内容完善需求后点「开始生成」。
+            已拦截 <code>{MOCK_HOST}</code>。站点面板和 AI 面板默认收起，可分别从左侧折叠栏和工具栏展开；可在站点面板打开「AI Demo」再试生成，或直接对编辑器内容完善需求后点「开始生成」。
           </span>
         }
       />
@@ -659,7 +659,7 @@ render(<AiExample />);
 | height | number | 500 | 未传 `className` 时用于默认容器高度（内容区 + 约 120px 工具栏） |
 | className | string | - | 合并到最外层容器；可通过 CSS 设置高度（如 `height: 100vh`），内部自动撑满 |
 | style | object | - | 最外层容器行内样式 |
-| width | number | 260 | 开启 `sites` 时左侧站点面板展开宽度（不可拖拽，可展开/收起） |
+| width | number | 260 | 开启 `sites` 时左侧站点面板展开宽度（不可拖拽，默认收起，展开后浮于编辑器上方） |
 | libs | object | { lodash, dayjs } | 可用库集合 |
 | onChange | function | - | 配置变化回调函数 |
 | toolbarExtra | ReactNode | - | 扩展工具栏按钮（渲染在内置操作之后，窄屏放不下时收进「更多」） |
@@ -729,7 +729,7 @@ render(<AiExample />);
 
 ##### 多站点文件系统 (`sites`)
 
-传入 `sites: [{ host, name }]`（可为 `[]`）后，左侧显示站点列表与文件树（基于 `@kne/file-system-view`）。
+传入 `sites: [{ host, name }]`（可为 `[]`）后，可通过左侧折叠栏展开站点列表与文件树（基于 `@kne/file-system-view`）。面板默认收起，展开后浮于编辑器左侧，不占用编辑区空间。
 
 **站点来源与排序：**
 
@@ -762,7 +762,7 @@ render(<AiExample />);
 | POST | `{host}/ai/start` | 创建 AI 流任务（需 `aiEnabled`） |
 | GET | `{host}/ai/stream?token=` | AI SSE 流式输出 |
 
-远程站点且当前选中站点的 `info.aiEnabled` 为 true 时，编辑器右侧显示 AI 助手；未选站点、localStorage 站点或不支持 AI 的站点不显示。多轮完善需求后点「开始生成」写入编辑器；可选「限定到选中组件」。
+远程站点且当前选中站点的 `info.aiEnabled` 为 true 时，可通过工具栏展开编辑器右侧的 AI 助手（默认收起）；未选站点、localStorage 站点或不支持 AI 的站点不显示。多轮完善需求后点「开始生成」写入编辑器；可选「限定到选中组件」。
 
 自测可用 `LiveComponentEditor.installAiSiteMock()`（见文档示例「AI 助手（Mock）」），拦截 `https://mock-live-ai.local`。
 
