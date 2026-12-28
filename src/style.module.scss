@@ -182,21 +182,10 @@
   // 高度由外层 host / className 决定，这里不再写 height，避免覆盖外部 className
 }
 
-.sites-aside {
+.sites-rail {
   position: relative;
   flex: none;
-  box-sizing: border-box;
-  overflow: hidden;
-  transition: width 0.2s ease;
-}
-
-.sites-aside-collapsed {
   width: 32px;
-}
-
-.sites-aside-body {
-  height: 100%;
-  overflow: hidden;
 }
 
 .sites-toggle {
@@ -205,6 +194,43 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 2;
+}
+
+.sites-aside {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--ant-color-bg-container, #fff);
+  border-radius: 12px;
+  box-shadow: var(--ant-box-shadow-secondary, 0 6px 16px rgba(0, 0, 0, 0.08));
+  visibility: hidden;
+  transform: translateX(-100%);
+  transition:
+    transform 0.2s ease,
+    visibility 0s linear 0.2s;
+
+  &.is-open {
+    visibility: visible;
+    transform: none;
+    transition: transform 0.2s ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &,
+    &.is-open {
+      transition: none;
+    }
+  }
+}
+
+.sites-aside-body {
+  height: 100%;
+  overflow: hidden;
 }
 
 .sites-main {

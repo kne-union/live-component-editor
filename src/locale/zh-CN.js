@@ -152,6 +152,7 @@ const localeMessages = {
   MsgLocateNoSource: '此处无法对应到源码',
   SelectParent: '选中上级',
   SelectInEditor: '选中代码',
+  ClearSelection: '取消选择',
   MsgNoParentSelection: '已到达最外层，没有上级组件',
   AiTitle: 'AI 助手',
   AiCollapse: '收起 AI 面板',
