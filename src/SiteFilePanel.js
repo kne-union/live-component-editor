@@ -97,7 +97,6 @@ const SiteFilePanel = ({
   sites = [],
   onSitesChange,
   onSiteCapabilities,
-  getSignatureHeaders = null,
   siteActionsOpen = true,
   userSitesStorageKey = DEFAULT_USER_SITES_STORAGE_KEY,
   transformContentUrl = null,
@@ -198,7 +197,7 @@ const SiteFilePanel = ({
       return;
     }
     setHostStatus(host, 'checking');
-    const result = await probeSiteConnection(host, getSignatureHeaders);
+    const result = await probeSiteConnection(host);
     setHostStatus(host, result.ok ? 'ok' : 'fail');
     if (result.ok && result.capabilities) {
       onSiteCapabilities?.(host, result.capabilities);
@@ -222,7 +221,7 @@ const SiteFilePanel = ({
     });
   }, [remoteHostsKey, probeSite]);
 
-  const api = useMemo(() => (activeHost ? createSiteApi(activeHost, getSignatureHeaders) : null), [activeHost, getSignatureHeaders]);
+  const api = useMemo(() => (activeHost ? createSiteApi(activeHost) : null), [activeHost]);
 
   const refreshTree = useRefCallback(async () => {
     if (!api || !activeHost) {
@@ -1036,7 +1035,7 @@ const SiteFilePanel = ({
   );
 };
 
-export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.jsx', getSignatureHeaders = null, renderModal, onCancel, onOk }) => {
+export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.jsx', renderModal, onCancel, onOk }) => {
   const { formatMessage } = useIntl();
   const { message } = App.useApp();
   const [host, setHost] = useState(defaultHost || sites[0]?.host);
@@ -1061,7 +1060,7 @@ export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.
     (async () => {
       setLoading(true);
       try {
-        const api = createSiteApi(host, getSignatureHeaders);
+        const api = createSiteApi(host);
         const data = await api.getFolderTree();
         if (!cancelled) {
           setTree(Array.isArray(data) ? data : []);
@@ -1081,7 +1080,7 @@ export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.
     return () => {
       cancelled = true;
     };
-  }, [open, host, getSignatureHeaders, formatMessage, message]);
+  }, [open, host, formatMessage, message]);
 
   const dirOptions = useMemo(() => flattenDirectories(tree), [tree]);
 

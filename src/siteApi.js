@@ -405,16 +405,7 @@ const localApi = host => {
   };
 };
 
-/** 解析由 live-studio 传入的签名头：函数按 host 返回，或直接传对象 */
-export const resolveSignatureHeaders = async (getSignatureHeaders, host) => {
-  if (!getSignatureHeaders) {
-    return {};
-  }
-  const resolved = typeof getSignatureHeaders === 'function' ? await getSignatureHeaders(host) : getSignatureHeaders;
-  return resolved && typeof resolved === 'object' ? resolved : {};
-};
-
-const httpApi = (host, getSignatureHeaders = null) => {
+const httpApi = host => {
   const request = async (method, path, { query, body } = {}) => {
     let url = joinUrl(host, path);
     if (query) {
@@ -424,10 +415,9 @@ const httpApi = (host, getSignatureHeaders = null) => {
       }
     }
 
-    const signatureHeaders = await resolveSignatureHeaders(getSignatureHeaders, host);
     const response = await fetch(url, {
       method,
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...signatureHeaders },
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined
     });
 
@@ -477,12 +467,12 @@ const httpApi = (host, getSignatureHeaders = null) => {
   };
 };
 
-/** 按 host 创建站点 API（支持 localStorage:KEY，getSignatureHeaders 为签名头来源） */
-export const createSiteApi = (host, getSignatureHeaders = null) => {
+/** 按 host 创建站点 API（支持 localStorage:KEY） */
+export const createSiteApi = host => {
   if (isLocalStorageHost(host)) {
     return localApi(host);
   }
-  return httpApi(host, getSignatureHeaders);
+  return httpApi(host);
 };
 
 const isValidTreeNode = node => {
@@ -543,7 +533,7 @@ const hasWritableNode = nodes =>
   (nodes || []).some(node => node.permission === 'rw' || (Array.isArray(node.children) && hasWritableNode(node.children)));
 
 /** 测试站点连通性与支持的能力（请求 /info + /getFolderTree 并校验格式） */
-export const probeSiteConnection = async (host, getSignatureHeaders = null) => {
+export const probeSiteConnection = async host => {
   if (isLocalStorageHost(host)) {
     return {
       ok: true,
@@ -552,7 +542,7 @@ export const probeSiteConnection = async (host, getSignatureHeaders = null) => {
       capabilities: { ai: false, fileTree: true, fileWrite: true, contentShare: false, history: false, auth: { local: true } }
     };
   }
-  const api = createSiteApi(host, getSignatureHeaders);
+  const api = createSiteApi(host);
   try {
     const info = await api.getInfo();
     const data = await api.getFolderTree();

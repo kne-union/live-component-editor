@@ -233,7 +233,6 @@ const LiveComponentEditorCore = withLocale(
           toolbarExtra,
           sites,
           onSitesChange,
-          getSignatureHeaders = null,
           siteActionsOpen = true,
           userSitesStorageKey = DEFAULT_USER_SITES_STORAGE_KEY,
           transformContentUrl = null,
@@ -684,7 +683,7 @@ const LiveComponentEditorCore = withLocale(
             return;
           }
           try {
-            const api = createSiteApi(currentFile.siteHost, getSignatureHeaders);
+            const api = createSiteApi(currentFile.siteHost);
             await editorHistory.flush();
             await api.save({ id: currentFile.id, content: outputContent });
             message.success(formatMessage({ id: 'MsgSaveSuccess' }));
@@ -713,7 +712,7 @@ const LiveComponentEditorCore = withLocale(
         const handleSaveAs = useRefCallback(async ({ host, parentId, name: inputName }) => {
           const name = `${inputName.replace(/\.(live|jsx)$/i, '')}${fileExtension}`;
           try {
-            const api = createSiteApi(host, getSignatureHeaders);
+            const api = createSiteApi(host);
             await editorHistory.flush();
             const file = await api.create({ parentId, name, content: outputContent || '' });
             editorHistory.markSavedAs();
@@ -1124,7 +1123,7 @@ const LiveComponentEditorCore = withLocale(
           if (!aiSiteHost) {
             return undefined;
           }
-          createSiteApi(aiSiteHost, getSignatureHeaders)
+          createSiteApi(aiSiteHost)
             .getInfo()
             .then(info => {
               if (!cancelled) {
@@ -1137,7 +1136,7 @@ const LiveComponentEditorCore = withLocale(
           return () => {
             cancelled = true;
           };
-        }, [aiSiteHost, getSignatureHeaders, handleSiteCapabilities]);
+        }, [aiSiteHost, handleSiteCapabilities]);
 
         const handleAiApplyGenerate = useRefCallback(({ content: nextCode, suggestedScope, suggestedProps } = {}) => {
           if (readOnly) {
@@ -1564,7 +1563,6 @@ const LiveComponentEditorCore = withLocale(
             fileTypes={siteFileTypes}
             onSitesChange={handleSitesChange}
             onSiteCapabilities={handleSiteCapabilities}
-            getSignatureHeaders={getSignatureHeaders}
             siteActionsOpen={siteActionsOpen}
             userSitesStorageKey={resolvedUserSitesKey}
             transformContentUrl={transformContentUrl}
@@ -1582,7 +1580,6 @@ const LiveComponentEditorCore = withLocale(
         const renderAiPanel = ({ onCollapse }) => (
           <AiAssistPanel
             siteHost={aiSiteHost}
-            getSignatureHeaders={getSignatureHeaders}
             content={content}
             scope={scope}
             props={props}
@@ -1717,7 +1714,6 @@ const LiveComponentEditorCore = withLocale(
                 defaultName={`untitled${fileExtension}`}
                 sites={mergedSites}
                 defaultHost={currentFile?.siteHost || mergedSites[0]?.host}
-                getSignatureHeaders={getSignatureHeaders}
                 onCancel={() => setSaveAsOpen(false)}
                 onOk={handleSaveAs}
               />
@@ -1729,7 +1725,6 @@ const LiveComponentEditorCore = withLocale(
                 siteHost={currentFile?.siteHost}
                 fileId={currentFile?.id}
                 fileName={currentFile?.name}
-                getSignatureHeaders={getSignatureHeaders}
                 transformContentUrl={transformContentUrl}
                 onCancel={() => setContentShareOpen(false)}
               />
