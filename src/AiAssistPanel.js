@@ -5,7 +5,7 @@ import createAjax from '@kne/axios-fetch';
 import { getPreset, getLibs } from '@kne/live-package';
 import { MarkdownComponents as HtmlMarkdown } from '@kne/markdown-components-render';
 import useRefCallback from '@kne/use-ref-callback';
-import { createSiteApi, isLocalStorageHost } from './siteApi';
+import { createSiteApi, isLocalStorageHost, resolveSignatureHeaders } from './siteApi';
 import { collectRemotesPayload, stripCodeFence, mergeSuggestedProps } from './aiSelection';
 import AiIcon from './AiIcon';
 import style from './style.module.scss';
@@ -20,6 +20,7 @@ const createStreamAjax = () =>
 
 const AiAssistPanel = ({
   siteHost,
+  getSignatureHeaders = null,
   content,
   scope,
   props: componentProps,
@@ -82,11 +83,15 @@ const AiAssistPanel = ({
     setLoading(true);
     setStreamingText('');
     try {
-      const api = createSiteApi(siteHost);
+      const getHeaders = () => resolveSignatureHeaders(getSignatureHeaders, siteHost);
+      const api = createSiteApi(siteHost, getHeaders);
       const { streamToken } = await api.aiStart(buildPayload(mode, nextMessages));
       if (!streamToken) {
         throw new Error('missing streamToken');
       }
+      // 签名头存在时须走 fetch SSE（原生 EventSource 不支持自定义请求头）
+      const headers = await getHeaders();
+      const hasSignatureHeaders = Object.keys(headers).length > 0;
       const ajax = createStreamAjax();
       let acc = '';
       let suggestedScope = null;
@@ -94,6 +99,7 @@ const AiAssistPanel = ({
       const client = await ajax.sse({
         url: `${String(siteHost).replace(/\/$/, '')}/ai/stream`,
         params: { token: streamToken },
+        ...(hasSignatureHeaders ? { fetchSse: true, method: 'get', headers } : {}),
         onMessage: parsed => {
           if (!parsed || typeof parsed !== 'object') {
             return;
