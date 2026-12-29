@@ -68,7 +68,8 @@ import {
   resolveSiteCapabilities,
   writeEditorSelection
 } from './siteApi';
-import { extractSelectionFromContent, applySelectionToContent, mergeSuggestedProps } from './aiSelection';
+import { extractSelectionFromContent } from './aiSelection';
+import { mergeGeneratedPackage } from './aiContract';
 import { installAiSiteMock, uninstallAiSiteMock, AI_MOCK_HOST } from './aiSiteMock';
 import {
   HIGHLIGHT_DURATION_MS,
@@ -233,7 +234,6 @@ const LiveComponentEditorCore = withLocale(
           toolbarExtra,
           sites,
           onSitesChange,
-          getSignatureHeaders = null,
           siteActionsOpen = true,
           userSitesStorageKey = DEFAULT_USER_SITES_STORAGE_KEY,
           transformContentUrl = null,
@@ -684,7 +684,7 @@ const LiveComponentEditorCore = withLocale(
             return;
           }
           try {
-            const api = createSiteApi(currentFile.siteHost, getSignatureHeaders);
+            const api = createSiteApi(currentFile.siteHost);
             await editorHistory.flush();
             await api.save({ id: currentFile.id, content: outputContent });
             message.success(formatMessage({ id: 'MsgSaveSuccess' }));
@@ -713,7 +713,7 @@ const LiveComponentEditorCore = withLocale(
         const handleSaveAs = useRefCallback(async ({ host, parentId, name: inputName }) => {
           const name = `${inputName.replace(/\.(live|jsx)$/i, '')}${fileExtension}`;
           try {
-            const api = createSiteApi(host, getSignatureHeaders);
+            const api = createSiteApi(host);
             await editorHistory.flush();
             const file = await api.create({ parentId, name, content: outputContent || '' });
             editorHistory.markSavedAs();
@@ -1124,7 +1124,7 @@ const LiveComponentEditorCore = withLocale(
           if (!aiSiteHost) {
             return undefined;
           }
-          createSiteApi(aiSiteHost, getSignatureHeaders)
+          createSiteApi(aiSiteHost)
             .getInfo()
             .then(info => {
               if (!cancelled) {
@@ -1137,58 +1137,26 @@ const LiveComponentEditorCore = withLocale(
           return () => {
             cancelled = true;
           };
-        }, [aiSiteHost, getSignatureHeaders, handleSiteCapabilities]);
+        }, [aiSiteHost, handleSiteCapabilities]);
 
-        const handleAiApplyGenerate = useRefCallback(({ content: nextCode, suggestedScope, suggestedProps } = {}) => {
+        const aiBasePackage = useMemo(
+          () => livePackage || packageFromLegacyConfig(params, envLibsRef.current),
+          [livePackage, params]
+        );
+
+        const handleAiApplyGenerate = useRefCallback(({ files, manifest, changedFiles } = {}) => {
           if (readOnly) {
-            return;
+            return false;
           }
-          const next = Object.assign({}, params);
-          let contentChanged = false;
-          if (typeof nextCode === 'string' && nextCode.trim()) {
-            if (limitToSelection && selection?.code) {
-              next.content = applySelectionToContent(params.content, selection, nextCode);
-            } else {
-              next.content = nextCode;
-            }
-            contentChanged = true;
+          const written = Object.keys(files || {}).length > 0;
+          if (!written) {
+            return false;
           }
-          if (suggestedScope && typeof suggestedScope === 'object') {
-            const nextScope = Object.assign({}, params.scope);
-            Object.keys(suggestedScope).forEach(key => {
-              if (!nextScope[key]) {
-                nextScope[key] = suggestedScope[key];
-              }
-            });
-            next.scope = nextScope;
+          setLivePackage(mergeGeneratedPackage(aiBasePackage, { files, manifest, changedFiles }));
+          if (mod === 'preview') {
+            setMod('mix');
           }
-          // 再扫一遍最终 content，确保写入代码里用到的 props 都进「组件参数」
-          const codeForProps = typeof next.content === 'string' ? next.content : '';
-          const mergedPropsSuggest = mergeSuggestedProps(codeForProps, suggestedProps, params.props);
-          if (mergedPropsSuggest && Object.keys(mergedPropsSuggest).length) {
-            const nextProps = Object.assign({}, params.props);
-            Object.keys(mergedPropsSuggest).forEach(key => {
-              if (nextProps[key]) {
-                return;
-              }
-              const item = mergedPropsSuggest[key] && typeof mergedPropsSuggest[key] === 'object' ? mergedPropsSuggest[key] : {};
-              const type = item.type || 'string';
-              nextProps[key] = {
-                type,
-                defaultValue: type === 'function' ? '()=>null' : (item.defaultValue ?? '')
-              };
-            });
-            next.props = nextProps;
-          }
-          applyParams(next);
-          // 生成后切到 content，避免仍停在 props/scope 或纯预览时看不到写入
-          if (contentChanged) {
-            setActiveKey('content');
-            if (mod === 'preview') {
-              setMod('mix');
-            }
-          }
-          return contentChanged;
+          return true;
         });
 
         const renderLocateOverlays = (rects, className) =>
@@ -1564,7 +1532,6 @@ const LiveComponentEditorCore = withLocale(
             fileTypes={siteFileTypes}
             onSitesChange={handleSitesChange}
             onSiteCapabilities={handleSiteCapabilities}
-            getSignatureHeaders={getSignatureHeaders}
             siteActionsOpen={siteActionsOpen}
             userSitesStorageKey={resolvedUserSitesKey}
             transformContentUrl={transformContentUrl}
@@ -1582,10 +1549,7 @@ const LiveComponentEditorCore = withLocale(
         const renderAiPanel = ({ onCollapse }) => (
           <AiAssistPanel
             siteHost={aiSiteHost}
-            getSignatureHeaders={getSignatureHeaders}
-            content={content}
-            scope={scope}
-            props={props}
+            pkg={aiBasePackage}
             libs={envLibsRef.current}
             selection={selection}
             limitToSelection={limitToSelection}
@@ -1717,7 +1681,6 @@ const LiveComponentEditorCore = withLocale(
                 defaultName={`untitled${fileExtension}`}
                 sites={mergedSites}
                 defaultHost={currentFile?.siteHost || mergedSites[0]?.host}
-                getSignatureHeaders={getSignatureHeaders}
                 onCancel={() => setSaveAsOpen(false)}
                 onOk={handleSaveAs}
               />
@@ -1729,7 +1692,6 @@ const LiveComponentEditorCore = withLocale(
                 siteHost={currentFile?.siteHost}
                 fileId={currentFile?.id}
                 fileName={currentFile?.name}
-                getSignatureHeaders={getSignatureHeaders}
                 transformContentUrl={transformContentUrl}
                 onCancel={() => setContentShareOpen(false)}
               />

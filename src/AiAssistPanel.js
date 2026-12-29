@@ -5,8 +5,9 @@ import createAjax from '@kne/axios-fetch';
 import { getPreset, getLibs } from '@kne/live-package';
 import { MarkdownComponents as HtmlMarkdown } from '@kne/markdown-components-render';
 import useRefCallback from '@kne/use-ref-callback';
-import { createSiteApi, isLocalStorageHost, resolveSignatureHeaders } from './siteApi';
-import { collectRemotesPayload, stripCodeFence, mergeSuggestedProps } from './aiSelection';
+import { createSiteApi, isLocalStorageHost } from './siteApi';
+import { collectRemotesPayload } from './aiSelection';
+import { buildAiStartPayload, createAiStreamState, applyAiStreamEvent } from './aiContract';
 import AiIcon from './AiIcon';
 import style from './style.module.scss';
 
@@ -18,24 +19,12 @@ const createStreamAjax = () =>
     errorHandler: () => {}
   });
 
-const AiAssistPanel = ({
-  siteHost,
-  getSignatureHeaders = null,
-  content,
-  scope,
-  props: componentProps,
-  libs,
-  selection,
-  limitToSelection,
-  onLimitToSelectionChange,
-  onApplyGenerate,
-  onCollapse,
-  formatMessage
-}) => {
+const AiAssistPanel = ({ siteHost, pkg, libs, selection, limitToSelection, onLimitToSelectionChange, onApplyGenerate, onCollapse, formatMessage }) => {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [streamingText, setStreamingText] = useState('');
+  const [streamingFiles, setStreamingFiles] = useState([]);
   const sseRef = useRef(null);
   const listRef = useRef(null);
 
@@ -50,29 +39,20 @@ const AiAssistPanel = ({
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages, streamingText]);
+  }, [messages, streamingText, streamingFiles]);
 
   const buildPayload = useRefCallback((mode, nextMessages) => {
     const remotes = collectRemotesPayload(getPreset().remotes);
     const libKeys = Object.keys(Object.assign({}, getLibs(), libs || {}));
-    const payload = {
+    return buildAiStartPayload({
       mode,
-      messages: nextMessages.map(m => ({ role: m.role, content: m.content })),
-      content: content || '',
-      scope: scope || {},
-      props: componentProps || {},
+      messages: nextMessages,
+      pkg,
       libs: libKeys,
-      remotes
-    };
-    if (limitToSelection && selection?.code) {
-      payload.selection = {
-        startLine: selection.startLine,
-        endLine: selection.endLine,
-        code: selection.code,
-        label: selection.label
-      };
-    }
-    return payload;
+      remotes,
+      selection,
+      limitToSelection
+    });
   });
 
   const runStream = useRefCallback(async ({ mode, nextMessages, onDone }) => {
@@ -82,60 +62,45 @@ const AiAssistPanel = ({
     stopStream();
     setLoading(true);
     setStreamingText('');
+    setStreamingFiles([]);
     try {
-      const getHeaders = () => resolveSignatureHeaders(getSignatureHeaders, siteHost);
-      const api = createSiteApi(siteHost, getHeaders);
+      const api = createSiteApi(siteHost);
       const { streamToken } = await api.aiStart(buildPayload(mode, nextMessages));
       if (!streamToken) {
         throw new Error('missing streamToken');
       }
-      // 签名头存在时须走 fetch SSE（原生 EventSource 不支持自定义请求头）
-      const headers = await getHeaders();
-      const hasSignatureHeaders = Object.keys(headers).length > 0;
       const ajax = createStreamAjax();
-      let acc = '';
-      let suggestedScope = null;
-      let suggestedProps = null;
+      let state = createAiStreamState();
       const client = await ajax.sse({
         url: `${String(siteHost).replace(/\/$/, '')}/ai/stream`,
         params: { token: streamToken },
-        ...(hasSignatureHeaders ? { fetchSse: true, method: 'get', headers } : {}),
         onMessage: parsed => {
-          if (!parsed || typeof parsed !== 'object') {
-            return;
+          state = applyAiStreamEvent(state, parsed);
+          if (state.streamingFiles.length) {
+            setStreamingFiles([...state.streamingFiles]);
           }
-          if (parsed.text) {
-            acc += parsed.text;
-            setStreamingText(acc);
+          if (state.text) {
+            setStreamingText(state.text);
           }
-          if (parsed.done) {
-            if ((!acc || !String(acc).trim()) && parsed.text) {
-              acc = parsed.text;
-            }
-            if (parsed.suggestedScope) {
-              suggestedScope = parsed.suggestedScope;
-            }
-            if (parsed.suggestedProps) {
-              suggestedProps = parsed.suggestedProps;
-            }
-            onDone?.({ text: acc, suggestedScope, suggestedProps });
+          if (state.done) {
+            onDone?.(state);
             setStreamingText('');
+            setStreamingFiles([]);
             setLoading(false);
             stopStream();
           }
         },
         onError: () => {
           setLoading(false);
+          setStreamingFiles([]);
           stopStream();
         }
       });
       sseRef.current = client;
     } catch (e) {
       setLoading(false);
-      setMessages(prev => [
-        ...prev,
-        { role: 'assistant', content: formatMessage({ id: 'AiMsgFail' }, { msg: e.message || '' }) }
-      ]);
+      setStreamingFiles([]);
+      setMessages(prev => [...prev, { role: 'assistant', content: formatMessage({ id: 'AiMsgFail' }, { msg: e.message || '' }) }]);
     }
   });
 
@@ -164,35 +129,23 @@ const AiAssistPanel = ({
     await runStream({
       mode: 'generate',
       nextMessages: messages,
-      onDone: ({ text: reply, suggestedScope, suggestedProps }) => {
-        const code = stripCodeFence(reply);
-        const hasCode = Boolean(code && code.trim());
-        const mergedProps = hasCode
-          ? mergeSuggestedProps(code, suggestedProps, componentProps)
-          : suggestedProps && typeof suggestedProps === 'object'
-            ? suggestedProps
-            : {};
-        const written = onApplyGenerate?.({
-          content: hasCode ? code : undefined,
-          suggestedScope,
-          suggestedProps: Object.keys(mergedProps).length ? mergedProps : null
-        });
+      onDone: ({ files, manifest, changedFiles, errors }) => {
+        const hasFiles = Object.keys(files || {}).length > 0;
+        const written = hasFiles ? onApplyGenerate?.({ files, manifest, changedFiles }) : false;
+        const errorDetail = errors?.length ? `\n\n**${formatMessage({ id: 'AiMsgGenerateErrors' })}**\n${errors.map(item => `- ${item}`).join('\n')}` : '';
         setMessages(prev => [
           ...prev,
           {
             role: 'assistant',
-            content: written
-              ? formatMessage({ id: 'AiMsgGenerateDone' })
-              : formatMessage({ id: 'AiMsgGenerateEmpty' })
+            content: `${written ? formatMessage({ id: 'AiMsgGenerateDone' }) : formatMessage({ id: 'AiMsgGenerateEmpty' })}${errorDetail}`
           }
         ]);
       }
     });
   });
 
-  const displayMessages = streamingText
-    ? [...messages, { role: 'assistant', content: streamingText, streaming: true }]
-    : messages;
+  const streamingContent = streamingText || (streamingFiles.length ? `写入 .live 文件：${streamingFiles.join('、')}` : '');
+  const displayMessages = streamingContent ? [...messages, { role: 'assistant', content: streamingContent, streaming: true }] : messages;
 
   return (
     <div className={style['ai-panel']}>
@@ -201,22 +154,11 @@ const AiAssistPanel = ({
           <AiIcon />
           <Text strong>{formatMessage({ id: 'AiTitle' })}</Text>
         </Space>
-        {onCollapse && (
-          <Button
-            type="text"
-            size="small"
-            icon={<MenuFoldOutlined />}
-            onClick={onCollapse}
-            title={formatMessage({ id: 'AiCollapse' })}
-          />
-        )}
+        {onCollapse && <Button type="text" size="small" icon={<MenuFoldOutlined />} onClick={onCollapse} title={formatMessage({ id: 'AiCollapse' })} />}
       </Flex>
 
       <div className={style['ai-panel-scope']}>
-        <Checkbox
-          checked={limitToSelection}
-          disabled={!selection?.code}
-          onChange={e => onLimitToSelectionChange?.(e.target.checked)}>
+        <Checkbox checked={limitToSelection} disabled={!selection?.code} onChange={e => onLimitToSelectionChange?.(e.target.checked)}>
           {formatMessage({ id: 'AiLimitSelection' })}
         </Checkbox>
         {selection?.label ? (
@@ -229,13 +171,9 @@ const AiAssistPanel = ({
       </div>
 
       <div className={style['ai-panel-messages']} ref={listRef}>
-        {!displayMessages.length && (
-          <Text type="secondary">{formatMessage({ id: 'AiEmptyHint' })}</Text>
-        )}
+        {!displayMessages.length && <Text type="secondary">{formatMessage({ id: 'AiEmptyHint' })}</Text>}
         {displayMessages.map((msg, index) => (
-          <div
-            key={`${msg.role}-${index}`}
-            className={msg.role === 'user' ? style['ai-msg-user'] : style['ai-msg-assistant']}>
+          <div key={`${msg.role}-${index}`} className={msg.role === 'user' ? style['ai-msg-user'] : style['ai-msg-assistant']}>
             <div className={style['ai-msg-bubble']}>
               {msg.role === 'assistant' ? (
                 <div className={style['ai-msg-markdown']}>
@@ -250,12 +188,7 @@ const AiAssistPanel = ({
       </div>
 
       <div className={style['ai-panel-footer']}>
-        <Button
-          type="primary"
-          block
-          icon={<ThunderboltOutlined />}
-          disabled={loading || !messages.length}
-          onClick={handleGenerate}>
+        <Button type="primary" block icon={<ThunderboltOutlined />} disabled={loading || !messages.length} onClick={handleGenerate}>
           {formatMessage({ id: 'AiStartGenerate' })}
         </Button>
         <Space.Compact className={style['ai-input-row']}>
