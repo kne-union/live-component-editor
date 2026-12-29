@@ -1,5 +1,6 @@
 /**
  * 浏览器内 Mock 远程 AI 站点：拦截 fetch + EventSource，供示例 / 前端自测。
+ * 遵循新版 .live 规范（1.0.0）：ai/start 传 files，SSE 推逐文件事件与最终包。
  * 不依赖真实后端；host 形如 https://mock-live-ai.local
  */
 
@@ -7,19 +8,46 @@ export const AI_MOCK_HOST = 'https://mock-live-ai.local';
 
 const DEMO_FILE_ID = 'mock_ai_demo_file';
 
-const DEMO_JSX = `<Antd.Card title="欢迎">
+const DEMO_JSX = `<Antd.Card title={props.title}>
   <Antd.Space>
     <Antd.Button type="primary">开始</Antd.Button>
     <Antd.Button>取消</Antd.Button>
   </Antd.Space>
 </Antd.Card>`;
 
-const createDemoPayload = () =>
-  JSON.stringify({
-    content: DEMO_JSX,
-    props: {},
-    scope: {}
+const createDemoManifest = () => ({
+  specVersion: '1.0.0',
+  name: 'LiveComponent',
+  displayName: 'AI Demo',
+  version: '1.0.0',
+  description: 'AI Mock 演示组件',
+  remotes: [],
+  entry: 'src/index.jsx',
+  scope: {},
+  libs: [],
+  dependencies: {},
+  components: {},
+  styles: [],
+  styleDependencies: [],
+  props: {
+    schema: {
+      type: 'object',
+      properties: { title: { type: 'string', default: '欢迎' } }
+    },
+    defaults: { title: '欢迎' }
+  }
+});
+
+const createDemoPayload = () => {
+  const manifest = createDemoManifest();
+  return JSON.stringify({
+    manifest,
+    files: {
+      'manifest.json': `${JSON.stringify(manifest, null, 2)}\n`,
+      [manifest.entry]: `${DEMO_JSX}\n`
+    }
   });
+};
 
 const createId = () => `f_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -56,7 +84,7 @@ const buildRefineReply = (messages = []) => {
       '- 布局：方案 A（标题 + 提示 + 操作区）',
       '- 组件：优先 Antd.Card / Space / Alert / Button',
       '',
-      '请点击界面上的「开始生成」按钮写入代码。'
+      '请点击界面上的「开始生成」按钮写入 .live 包。'
     ].join('\n');
   }
 
@@ -87,34 +115,35 @@ const buildRefineReply = (messages = []) => {
     ].join('\n');
   }
 
-  return [
-    '已记下你的补充。仍建议先选定布局方案（回复「选 A」或「选 B」）。',
-    '选定后我会给出需求小结，再请你点击「开始生成」。'
-  ].join('\n');
+  return ['已记下你的补充。仍建议先选定布局方案（回复「选 A」或「选 B」）。', '选定后我会给出需求小结，再请你点击「开始生成」。'].join('\n');
 };
 
-const buildGenerateCode = ({ content, selection } = {}) => {
-  if (selection?.code) {
-    return {
-      code: `<Antd.Button type="primary" size="large">已由 AI Mock 改写</Antd.Button>`,
-      suggestedScope: null
-    };
-  }
-  const base = String(content || '').trim();
-  if (base.includes('Antd.Card')) {
-    return {
-      code: `<Antd.Card title="欢迎">
+const buildGeneratePackage = job => {
+  const files = Object.assign({}, job.files || {});
+  const manifest = job.manifest && typeof job.manifest === 'object' ? Object.assign({}, job.manifest) : createDemoManifest();
+  const entry = manifest.entry || 'src/index.jsx';
+  let nextEntry;
+
+  if (job.selection?.code) {
+    nextEntry = '<Antd.Button type="primary" size="large">已由 AI Mock 改写</Antd.Button>\n';
+  } else if (String(files[entry] || '').includes('Antd.Card')) {
+    nextEntry = `<Antd.Card title={props.title}>
   <Antd.Alert type="info" showIcon message="这是 AI Mock 生成的提示" style={{ marginBottom: 12 }} />
   <Antd.Space>
     <Antd.Button type="primary">开始体验</Antd.Button>
     <Antd.Button>取消</Antd.Button>
   </Antd.Space>
-</Antd.Card>`,
-      suggestedScope: null
+</Antd.Card>\n`;
+  } else {
+    manifest.scope = Object.assign({}, manifest.scope, { FormInfo: 'components-core:FormInfo' });
+    manifest.props = {
+      schema: {
+        type: 'object',
+        properties: { title: { type: 'string', default: '示例' } }
+      },
+      defaults: { title: '示例' }
     };
-  }
-  return {
-    code: `<FormInfo.Form data={{}}>
+    nextEntry = `<FormInfo.Form data={{}}>
   <FormInfo
     title={props.title || '示例'}
     list={[
@@ -131,12 +160,12 @@ const buildGenerateCode = ({ content, selection } = {}) => {
     ]}
   />
   <FormInfo.SubmitButton>提交</FormInfo.SubmitButton>
-</FormInfo.Form>`,
-    suggestedScope: { FormInfo: 'components-core:FormInfo' },
-    suggestedProps: {
-      title: { type: 'string', defaultValue: '示例' }
-    }
-  };
+</FormInfo.Form>\n`;
+  }
+
+  files[entry] = nextEntry;
+  files['manifest.json'] = `${JSON.stringify(manifest, null, 2)}\n`;
+  return { files, manifest, changedFiles: ['manifest.json', entry] };
 };
 
 const chunkText = (text, size = 12) => {
@@ -182,11 +211,38 @@ class MockEventSource {
         return;
       }
 
-      const result =
-        job.mode === 'generate' ? buildGenerateCode(job) : { code: buildRefineReply(job.messages), suggestedScope: null };
-      const fullText = typeof result === 'string' ? result : result.code;
-      const suggestedScope = typeof result === 'string' ? null : result.suggestedScope;
-      const suggestedProps = typeof result === 'string' ? null : result.suggestedProps;
+      if (job.mode === 'generate') {
+        const result = buildGeneratePackage(job);
+        let delay = 0;
+        result.changedFiles.forEach(path => {
+          delay += 60;
+          const timer = setTimeout(() => {
+            if (this.readyState === MockEventSource.CLOSED) {
+              return;
+            }
+            this._dispatchMessage({ file: path, content: result.files[path], done: false });
+          }, delay);
+          this._timers.push(timer);
+        });
+        delay += 60;
+        const doneTimer = setTimeout(() => {
+          if (this.readyState === MockEventSource.CLOSED) {
+            return;
+          }
+          this._dispatchMessage({
+            done: true,
+            files: result.files,
+            manifest: result.manifest,
+            changedFiles: result.changedFiles
+          });
+          installed?.jobs?.delete(token);
+          this.close();
+        }, delay);
+        this._timers.push(doneTimer);
+        return;
+      }
+
+      const fullText = buildRefineReply(job.messages);
       const chunks = chunkText(fullText, 16);
       let delay = 0;
       chunks.forEach((text, index) => {
@@ -197,14 +253,7 @@ class MockEventSource {
           }
           this._dispatchMessage({ text, done: false });
           if (index === chunks.length - 1) {
-            const donePayload = { done: true };
-            if (suggestedScope && typeof suggestedScope === 'object' && Object.keys(suggestedScope).length) {
-              donePayload.suggestedScope = suggestedScope;
-            }
-            if (suggestedProps && typeof suggestedProps === 'object' && Object.keys(suggestedProps).length) {
-              donePayload.suggestedProps = suggestedProps;
-            }
-            this._dispatchMessage(donePayload);
+            this._dispatchMessage({ done: true });
             installed?.jobs?.delete(token);
             this.close();
           }
@@ -280,7 +329,14 @@ const handleMockRequest = async (store, jobs, url, init = {}) => {
       name: 'AI Mock 站点',
       status: 'open',
       aiEnabled: true,
-      defaultPermission: 'rw'
+      defaultPermission: 'rw',
+      capabilities: {
+        ai: true,
+        fileTree: true,
+        fileWrite: true,
+        contentShare: true,
+        history: true
+      }
     });
   }
 
@@ -374,13 +430,22 @@ const handleMockRequest = async (store, jobs, url, init = {}) => {
 
   if (method === 'POST' && path === 'ai/start') {
     const mode = body?.mode === 'generate' ? 'generate' : 'refine';
+    const files = body?.files && typeof body.files === 'object' ? body.files : {};
+    let manifest = body?.manifest && typeof body.manifest === 'object' ? body.manifest : null;
+    if (!manifest && typeof files['manifest.json'] === 'string') {
+      try {
+        manifest = JSON.parse(files['manifest.json']);
+      } catch {
+        manifest = null;
+      }
+    }
     const token = createToken();
     jobs.set(token, {
       mode,
       messages: Array.isArray(body?.messages) ? body.messages : [],
-      content: body?.content || '',
-      selection: body?.selection || null,
-      scope: body?.scope || {}
+      files,
+      manifest,
+      selection: body?.selection || null
     });
     return jsonResponse({ streamToken: token });
   }
