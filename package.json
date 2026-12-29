@@ -1,6 +1,6 @@
 {
   "name": "@kne/live-component-editor",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "实时编辑与预览 Live 组件及 .live 包的 React 编辑器",
   "syntax": {
     "esmodules": true

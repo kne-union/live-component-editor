@@ -59,7 +59,15 @@ import ContentShareModal from './ContentShareModal';
 import AiAssistPanel from './AiAssistPanel';
 import AiIcon from './AiIcon';
 import ReferencePanel from './ReferencePanel';
-import { createSiteApi, DEFAULT_USER_SITES_STORAGE_KEY, isLocalStorageHost, mergeSites, readUserSites, writeEditorSelection } from './siteApi';
+import {
+  createSiteApi,
+  DEFAULT_USER_SITES_STORAGE_KEY,
+  isLocalStorageHost,
+  mergeSites,
+  readUserSites,
+  resolveSiteCapabilities,
+  writeEditorSelection
+} from './siteApi';
 import { extractSelectionFromContent, applySelectionToContent, mergeSuggestedProps } from './aiSelection';
 import { installAiSiteMock, uninstallAiSiteMock, AI_MOCK_HOST } from './aiSiteMock';
 import {
@@ -225,6 +233,7 @@ const LiveComponentEditorCore = withLocale(
           toolbarExtra,
           sites,
           onSitesChange,
+          getSignatureHeaders = null,
           siteActionsOpen = true,
           userSitesStorageKey = DEFAULT_USER_SITES_STORAGE_KEY,
           transformContentUrl = null,
@@ -392,13 +401,17 @@ const LiveComponentEditorCore = withLocale(
           Array.from(space.children).forEach(item => observer.observe(item));
           return () => observer.disconnect();
         }, [compactToolbar, hasToolbarExtra, extraCollapsed]);
-        const [aiEnabled, setAiEnabled] = useState(false);
         const [activeSiteHost, setActiveSiteHost] = useState(null);
         const [selectedSource, setSelectedSource] = useState(null);
         const [limitToSelection, setLimitToSelection] = useState(false);
         const resolvedUserSitesKey = String(userSitesStorageKey || '').trim() || DEFAULT_USER_SITES_STORAGE_KEY;
         // 合并后的站点列表（props.sites 在前 + 用户本地添加的站点），由 SiteFilePanel 维护并回调
         const [mergedSites, setMergedSites] = useState(() => (Array.isArray(sites) ? mergeSites(sites, readUserSites(resolvedUserSitesKey)) : []));
+        // 探测得到的站点能力（按 host 缓存，用于编辑页按站点能力开关功能）
+        const [siteCapabilities, setSiteCapabilities] = useState({});
+        const handleSiteCapabilities = useRefCallback((host, capabilities) => {
+          setSiteCapabilities(prev => (prev[host] && JSON.stringify(prev[host]) === JSON.stringify(capabilities) ? prev : { ...prev, [host]: capabilities }));
+        });
         const sitesPanelWidth = Number(width) > 0 ? Number(width) : 260;
         const aiPanelWidth = Number(aiWidth) > 0 ? Number(aiWidth) : 360;
 
@@ -671,7 +684,7 @@ const LiveComponentEditorCore = withLocale(
             return;
           }
           try {
-            const api = createSiteApi(currentFile.siteHost);
+            const api = createSiteApi(currentFile.siteHost, getSignatureHeaders);
             await editorHistory.flush();
             await api.save({ id: currentFile.id, content: outputContent });
             message.success(formatMessage({ id: 'MsgSaveSuccess' }));
@@ -700,7 +713,7 @@ const LiveComponentEditorCore = withLocale(
         const handleSaveAs = useRefCallback(async ({ host, parentId, name: inputName }) => {
           const name = `${inputName.replace(/\.(live|jsx)$/i, '')}${fileExtension}`;
           try {
-            const api = createSiteApi(host);
+            const api = createSiteApi(host, getSignatureHeaders);
             await editorHistory.flush();
             const file = await api.create({ parentId, name, content: outputContent || '' });
             editorHistory.markSavedAs();
@@ -1079,8 +1092,16 @@ const LiveComponentEditorCore = withLocale(
           };
         }, [handlePreviewMouseMove]);
 
+        const activeSite = useMemo(() => mergedSites.find(item => item.host === activeSiteHost), [mergedSites, activeSiteHost]);
+        const activeSiteCapabilities = useMemo(
+          () => resolveSiteCapabilities(activeSite, { capabilities: siteCapabilities[activeSiteHost] }),
+          [activeSite, siteCapabilities, activeSiteHost]
+        );
+        // 按当前站点能力开关编辑页功能；未探测时以站点配置中的 capabilities 为准
+        const supportsAi = activeSiteCapabilities.ai === true;
+        const supportsContentShare = activeSiteCapabilities.contentShare !== false;
         const canSaveCurrent = !readOnly && !!(currentFile && currentFile.permission === 'rw');
-        const canCopyContentUrl = !!(currentFile?.id && currentFile?.siteHost && !isLocalStorageHost(currentFile.siteHost));
+        const canCopyContentUrl = !!(currentFile?.id && currentFile?.siteHost && !isLocalStorageHost(currentFile.siteHost) && supportsContentShare);
 
         const selection = useMemo(() => {
           if (!selectedSource?.line) {
@@ -1096,31 +1117,27 @@ const LiveComponentEditorCore = withLocale(
           return activeSiteHost;
         }, [activeSiteHost]);
 
-        const showAiPanel = enableSites && !!aiSiteHost && aiEnabled;
+        const showAiPanel = enableSites && !!aiSiteHost && supportsAi;
 
         useEffect(() => {
           let cancelled = false;
           if (!aiSiteHost) {
-            setAiEnabled(false);
             return undefined;
           }
-          setAiEnabled(false);
-          createSiteApi(aiSiteHost)
+          createSiteApi(aiSiteHost, getSignatureHeaders)
             .getInfo()
             .then(info => {
               if (!cancelled) {
-                setAiEnabled(!!info?.aiEnabled);
+                handleSiteCapabilities(aiSiteHost, resolveSiteCapabilities(null, info));
               }
             })
             .catch(() => {
-              if (!cancelled) {
-                setAiEnabled(false);
-              }
+              // 探测失败时保留已测试/配置的能力缓存
             });
           return () => {
             cancelled = true;
           };
-        }, [aiSiteHost]);
+        }, [aiSiteHost, getSignatureHeaders, handleSiteCapabilities]);
 
         const handleAiApplyGenerate = useRefCallback(({ content: nextCode, suggestedScope, suggestedProps } = {}) => {
           if (readOnly) {
@@ -1546,6 +1563,8 @@ const LiveComponentEditorCore = withLocale(
             sites={sites}
             fileTypes={siteFileTypes}
             onSitesChange={handleSitesChange}
+            onSiteCapabilities={handleSiteCapabilities}
+            getSignatureHeaders={getSignatureHeaders}
             siteActionsOpen={siteActionsOpen}
             userSitesStorageKey={resolvedUserSitesKey}
             transformContentUrl={transformContentUrl}
@@ -1563,6 +1582,7 @@ const LiveComponentEditorCore = withLocale(
         const renderAiPanel = ({ onCollapse }) => (
           <AiAssistPanel
             siteHost={aiSiteHost}
+            getSignatureHeaders={getSignatureHeaders}
             content={content}
             scope={scope}
             props={props}
@@ -1697,6 +1717,7 @@ const LiveComponentEditorCore = withLocale(
                 defaultName={`untitled${fileExtension}`}
                 sites={mergedSites}
                 defaultHost={currentFile?.siteHost || mergedSites[0]?.host}
+                getSignatureHeaders={getSignatureHeaders}
                 onCancel={() => setSaveAsOpen(false)}
                 onOk={handleSaveAs}
               />
@@ -1708,6 +1729,7 @@ const LiveComponentEditorCore = withLocale(
                 siteHost={currentFile?.siteHost}
                 fileId={currentFile?.id}
                 fileName={currentFile?.name}
+                getSignatureHeaders={getSignatureHeaders}
                 transformContentUrl={transformContentUrl}
                 onCancel={() => setContentShareOpen(false)}
               />

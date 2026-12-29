@@ -1,4 +1,5 @@
 const LOCAL_STORAGE_PREFIX = 'localStorage:';
+const CAPABILITY_KEYS = ['ai', 'fileTree', 'fileWrite', 'contentShare', 'history'];
 
 export const isLocalStorageHost = host => typeof host === 'string' && host.startsWith(LOCAL_STORAGE_PREFIX);
 
@@ -404,7 +405,16 @@ const localApi = host => {
   };
 };
 
-const httpApi = host => {
+/** 解析由 live-studio 传入的签名头：函数按 host 返回，或直接传对象 */
+export const resolveSignatureHeaders = async (getSignatureHeaders, host) => {
+  if (!getSignatureHeaders) {
+    return {};
+  }
+  const resolved = typeof getSignatureHeaders === 'function' ? await getSignatureHeaders(host) : getSignatureHeaders;
+  return resolved && typeof resolved === 'object' ? resolved : {};
+};
+
+const httpApi = (host, getSignatureHeaders = null) => {
   const request = async (method, path, { query, body } = {}) => {
     let url = joinUrl(host, path);
     if (query) {
@@ -414,9 +424,10 @@ const httpApi = host => {
       }
     }
 
+    const signatureHeaders = await resolveSignatureHeaders(getSignatureHeaders, host);
     const response = await fetch(url, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...signatureHeaders },
       body: body ? JSON.stringify(body) : undefined
     });
 
@@ -428,7 +439,9 @@ const httpApi = host => {
       } catch {
         // ignore
       }
-      throw new Error(message);
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
     }
 
     if (response.status === 204) {
@@ -464,12 +477,12 @@ const httpApi = host => {
   };
 };
 
-/** 按 host 创建站点 API（支持 localStorage:KEY） */
-export const createSiteApi = host => {
+/** 按 host 创建站点 API（支持 localStorage:KEY，getSignatureHeaders 为签名头来源） */
+export const createSiteApi = (host, getSignatureHeaders = null) => {
   if (isLocalStorageHost(host)) {
     return localApi(host);
   }
-  return httpApi(host);
+  return httpApi(host, getSignatureHeaders);
 };
 
 const isValidTreeNode = node => {
@@ -497,29 +510,96 @@ const isValidTreeNode = node => {
 /** 校验 getFolderTree 返回是否为合法树数组 */
 export const isValidFolderTree = data => Array.isArray(data) && data.every(isValidTreeNode);
 
-/** 探测站点连通性（请求 getFolderTree 并校验格式） */
-export const probeSiteConnection = async host => {
-  if (isLocalStorageHost(host)) {
-    return { ok: true, data: await createSiteApi(host).getFolderTree() };
+/** 规范化站点能力清单 */
+export const normalizeCapabilities = capabilities => {
+  if (!capabilities || typeof capabilities !== 'object') {
+    return {};
   }
-  try {
-    const data = await createSiteApi(host).getFolderTree();
-    if (!isValidFolderTree(data)) {
-      return { ok: false, reason: 'invalid' };
+  const result = {};
+  CAPABILITY_KEYS.forEach(key => {
+    if (typeof capabilities[key] === 'boolean') {
+      result[key] = capabilities[key];
     }
-    return { ok: true, data };
+  });
+  if (capabilities.auth && typeof capabilities.auth === 'object') {
+    result.auth = { ...capabilities.auth };
+  }
+  return result;
+};
+
+/** 按先后顺序合并能力清单（后者覆盖前者） */
+export const mergeCapabilities = (...sources) => Object.assign({}, ...sources.map(normalizeCapabilities));
+
+/** 由 /info 与站点缓存能力推导最终能力（aiEnabled 兼容旧站点） */
+export const resolveSiteCapabilities = (site, info) => {
+  const infoCapabilities = normalizeCapabilities(info?.capabilities);
+  if (typeof info?.aiEnabled === 'boolean' && typeof infoCapabilities.ai !== 'boolean') {
+    infoCapabilities.ai = info.aiEnabled;
+  }
+  return mergeCapabilities(site?.capabilities, infoCapabilities);
+};
+
+const hasWritableNode = nodes =>
+  (nodes || []).some(node => node.permission === 'rw' || (Array.isArray(node.children) && hasWritableNode(node.children)));
+
+/** 测试站点连通性与支持的能力（请求 /info + /getFolderTree 并校验格式） */
+export const probeSiteConnection = async (host, getSignatureHeaders = null) => {
+  if (isLocalStorageHost(host)) {
+    return {
+      ok: true,
+      status: 200,
+      data: await createSiteApi(host).getFolderTree(),
+      capabilities: { ai: false, fileTree: true, fileWrite: true, contentShare: false, history: false, auth: { local: true } }
+    };
+  }
+  const api = createSiteApi(host, getSignatureHeaders);
+  try {
+    const info = await api.getInfo();
+    const data = await api.getFolderTree();
+    if (!isValidFolderTree(data)) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        info,
+        capabilities: resolveSiteCapabilities(null, info),
+        error: new Error('Invalid folder tree')
+      };
+    }
+    const capabilities = resolveSiteCapabilities(null, info);
+    if (data.length) {
+      const writable = hasWritableNode(data);
+      if (!writable || typeof capabilities.fileWrite !== 'boolean') {
+        capabilities.fileWrite = writable;
+      }
+    }
+    return { ok: true, status: 200, info, data, capabilities };
   } catch (error) {
-    return { ok: false, reason: 'error', error };
+    return {
+      ok: false,
+      reason: error?.status === 401 ? 'unauthorized' : error?.status === 403 ? 'forbidden' : 'error',
+      status: error?.status,
+      error
+    };
   }
 };
 
-/** 用户自行添加的站点列表（与 props.sites 分离，存 localStorage） */
+export const testSiteConnection = probeSiteConnection;
+
+/** 用户自行添加的站点列表（与 props.sites 分离，存 localStorage；仅保存 host/name/capabilities，凭据由 live-studio 管理） */
 export const DEFAULT_USER_SITES_STORAGE_KEY = 'live-component-editor:user-sites';
 
-export const normalizeSite = site => ({
-  host: String(site?.host || '').trim(),
-  name: String(site?.name || '').trim() || String(site?.host || '').trim()
-});
+/** 站点配置规范化：只保留 host/name/capabilities，不处理凭据 */
+export const normalizeSite = site => {
+  const normalized = {
+    host: String(site?.host || '').trim(),
+    name: String(site?.name || '').trim() || String(site?.host || '').trim()
+  };
+  const capabilities = normalizeCapabilities(site?.capabilities);
+  if (Object.keys(capabilities).length) {
+    normalized.capabilities = capabilities;
+  }
+  return normalized;
+};
 
 export const readUserSites = (storageKey = DEFAULT_USER_SITES_STORAGE_KEY) => {
   const key = String(storageKey || '').trim() || DEFAULT_USER_SITES_STORAGE_KEY;

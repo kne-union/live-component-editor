@@ -32,7 +32,7 @@ const formatExpires = (expires, formatMessage) => {
  * 远程站点内容短链管理：创建（可选有效期）+ 复制 / 删除已有链接
  * @param {function|null} transformContentUrl `(url) => string`，传入时在已创建列表额外展示转换后的打开地址；默认 null 不展示
  */
-const ContentShareModal = ({ open, siteHost, fileId, fileName, transformContentUrl = null, renderModal, onCancel }) => {
+const ContentShareModal = ({ open, siteHost, fileId, fileName, getSignatureHeaders = null, transformContentUrl = null, renderModal, onCancel }) => {
   const { formatMessage } = useIntl();
   const { message } = App.useApp();
   const modal = useLiveConfirm(renderModal);
@@ -49,7 +49,7 @@ const ContentShareModal = ({ open, siteHost, fileId, fileName, transformContentU
     }
     setLoading(true);
     try {
-      const api = createSiteApi(siteHost);
+      const api = createSiteApi(siteHost, getSignatureHeaders);
       const list = await api.listContentShare(fileId);
       setShares(Array.isArray(list) ? list : []);
     } catch (error) {
@@ -67,7 +67,7 @@ const ContentShareModal = ({ open, siteHost, fileId, fileName, transformContentU
     }
     setExpiresIn(86400);
     loadShares();
-  }, [open, siteHost, fileId, loadShares]);
+  }, [open, siteHost, fileId, getSignatureHeaders, loadShares]);
 
   const resolveShareUrl = share => {
     const fromApi = toAbsoluteUrl(share?.url, siteHost);
@@ -116,7 +116,7 @@ const ContentShareModal = ({ open, siteHost, fileId, fileName, transformContentU
     }
     setCreating(true);
     try {
-      const api = createSiteApi(siteHost);
+      const api = createSiteApi(siteHost, getSignatureHeaders);
       const share = await api.createContentShare({
         id: fileId,
         expiresIn: expiresIn > 0 ? Number(expiresIn) : null
@@ -142,7 +142,7 @@ const ContentShareModal = ({ open, siteHost, fileId, fileName, transformContentU
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          const api = createSiteApi(siteHost);
+          const api = createSiteApi(siteHost, getSignatureHeaders);
           await api.removeContentShare({ shorten: share.shorten });
           message.success(formatMessage({ id: 'MsgContentShareRemoveSuccess' }));
           await loadShares();

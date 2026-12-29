@@ -96,6 +96,8 @@ const SiteConnectionIcon = ({ status, formatMessage }) => {
 const SiteFilePanel = ({
   sites = [],
   onSitesChange,
+  onSiteCapabilities,
+  getSignatureHeaders = null,
   siteActionsOpen = true,
   userSitesStorageKey = DEFAULT_USER_SITES_STORAGE_KEY,
   transformContentUrl = null,
@@ -196,8 +198,11 @@ const SiteFilePanel = ({
       return;
     }
     setHostStatus(host, 'checking');
-    const result = await probeSiteConnection(host);
+    const result = await probeSiteConnection(host, getSignatureHeaders);
     setHostStatus(host, result.ok ? 'ok' : 'fail');
+    if (result.ok && result.capabilities) {
+      onSiteCapabilities?.(host, result.capabilities);
+    }
     return result;
   });
 
@@ -217,7 +222,7 @@ const SiteFilePanel = ({
     });
   }, [remoteHostsKey, probeSite]);
 
-  const api = useMemo(() => (activeHost ? createSiteApi(activeHost) : null), [activeHost]);
+  const api = useMemo(() => (activeHost ? createSiteApi(activeHost, getSignatureHeaders) : null), [activeHost, getSignatureHeaders]);
 
   const refreshTree = useRefCallback(async () => {
     if (!api || !activeHost) {
@@ -663,7 +668,8 @@ const SiteFilePanel = ({
       mode: 'edit',
       name: activeSite.name || '',
       host: activeSite.host || '',
-      originHost: activeSite.host
+      originHost: activeSite.host,
+      capabilities: activeSite.capabilities
     });
   }, [activeSite, propHostSet]);
 
@@ -671,7 +677,10 @@ const SiteFilePanel = ({
     if (!siteModal) {
       return;
     }
-    const next = normalizeSite(siteModal);
+    const next = normalizeSite({
+      ...siteModal,
+      capabilities: siteModal.capabilities
+    });
     if (!next.host) {
       message.warning(formatMessage({ id: 'SiteHostPlaceholder' }));
       return;
@@ -707,6 +716,9 @@ const SiteFilePanel = ({
     }
     persistUserSites(userSites.map(item => (item.host === originHost ? next : item)));
     setActiveHost(next.host);
+    if (next.capabilities) {
+      onSiteCapabilities?.(next.host, next.capabilities);
+    }
     if (currentFile?.siteHost === originHost) {
       onCurrentFileChange?.({ ...currentFile, siteHost: next.host });
       persistSelection({
@@ -1024,7 +1036,7 @@ const SiteFilePanel = ({
   );
 };
 
-export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.jsx', renderModal, onCancel, onOk }) => {
+export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.jsx', getSignatureHeaders = null, renderModal, onCancel, onOk }) => {
   const { formatMessage } = useIntl();
   const { message } = App.useApp();
   const [host, setHost] = useState(defaultHost || sites[0]?.host);
@@ -1049,7 +1061,7 @@ export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.
     (async () => {
       setLoading(true);
       try {
-        const api = createSiteApi(host);
+        const api = createSiteApi(host, getSignatureHeaders);
         const data = await api.getFolderTree();
         if (!cancelled) {
           setTree(Array.isArray(data) ? data : []);
@@ -1069,7 +1081,7 @@ export const SaveAsModal = ({ open, sites, defaultHost, defaultName = 'untitled.
     return () => {
       cancelled = true;
     };
-  }, [open, host, formatMessage, message]);
+  }, [open, host, getSignatureHeaders, formatMessage, message]);
 
   const dirOptions = useMemo(() => flattenDirectories(tree), [tree]);
 

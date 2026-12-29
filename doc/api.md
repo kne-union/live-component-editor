@@ -13,8 +13,9 @@
 | libs | object | { lodash, dayjs } | 可用库集合 |
 | onChange | function | - | 配置变化回调函数 |
 | toolbarExtra | ReactNode | - | 扩展工具栏按钮（渲染在内置操作之后，窄屏放不下时收进「更多」） |
-| sites | `{ host, name }[]` | - | 传入数组（可为 `[]`）时开启左侧多站点文件面板 |
-| onSitesChange | function | - | 合并后站点列表变更回调（props + 本地添加） |
+| sites | `{ host, name, capabilities? }[]` | - | 传入数组（可为 `[]`）时开启左侧多站点文件面板；`capabilities` 可预先声明站点支持的能力 |
+| onSitesChange | function | - | 合并后站点列表变更回调（props + 本地添加），仅含非敏感字段 |
+| getSignatureHeaders | `(host: string) => Promise<Record<string,string>>` \| null | `null` | live-studio 按 host 提供 `x-openapi-*` 签名头；编辑器仅注入请求，不生成签名、不保存 secretKey |
 | siteActionsOpen | boolean | true | 开启后可添加站点；本地添加的站点可编辑/删除，`sites` 配置的不可改删 |
 | userSitesStorageKey | string | `live-component-editor:user-sites` | 用户自行添加站点在 `localStorage` 中的存储 key；站点/文件选择缓存为 `{key}:selection` |
 | transformContentUrl | `(url: string) => string` \| null | `null` | 复制内容地址弹窗：传入时在「已创建」列表额外展示转换后的打开地址（与源内容地址一并显示）；默认仅显示源地址 |
@@ -86,6 +87,12 @@
 - `sites` prop 配置的站点排在前面，不可编辑/删除
 - `siteActionsOpen={true}`（默认）时，可通过面板自行添加站点；添加的站点保存在浏览器 `localStorage`（key 由 `userSitesStorageKey` 配置，默认 `live-component-editor:user-sites`），排在 prop 站点之后，可编辑/删除
 - 同 host 以 prop 为准；`onSitesChange` 回调拿到的是合并后的完整列表
+
+**站点能力与签名头注入（配置与签名生成由 live-studio 负责）：**
+
+- 站点 URL / appId / secretKey 的配置与「测试」在 live-studio 设置页完成；编辑器通过 `sites` 接收站点及其 `capabilities`，不持有凭据、不实现签名算法
+- 传入 `getSignatureHeaders(host)` 后，所有站点入口请求（含 `/info`、`/getFolderTree`、文件读写、内容分享、`/ai/start` 与 SSE `/ai/stream`）都会注入其返回的 `x-openapi-*` 签名头，SSE 自动切换为 fetch 模式以携带自定义头
+- `capabilities` 可由 `sites[].capabilities` 预先声明，或由编辑器探测 `/info` 后经 `onSiteCapabilities` 回传：AI 面板/工具按钮按 `capabilities.ai` 显隐，内容地址按钮按 `capabilities.contentShare` 显隐，切换站点时按当前站点能力刷新；旧站点服务的 `aiEnabled` 自动兼容映射为 `capabilities.ai`
 
 **站点类型图标：**
 
