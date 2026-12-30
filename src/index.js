@@ -12,7 +12,25 @@ import {
   PureGlobal,
   getLibs,
   getPreset,
-  resolveModule
+  resolveModule,
+  ReferencePanel,
+  PropsEditor,
+  ScopeEditor,
+  validatePropsRows,
+  validateScopeRows,
+  createRowId,
+  getEmptyDefaultValue,
+  HIGHLIGHT_DURATION_MS,
+  handlePreviewLocate,
+  measureHighlightRects,
+  rectsRelativeTo,
+  resolveElementsFromEditorPosition,
+  resolveSourceFromPoint,
+  findSameSourceElements,
+  findParentLiveSourceElement,
+  unionRects,
+  revealEditorPosition,
+  scrollElementsIntoView
 } from '@kne/live-package';
 import { useGlobalContext, usePreset } from '@kne/global-context';
 import SimpleBar from 'simplebar-react';
@@ -58,7 +76,6 @@ import SiteFilePanel, { SaveAsModal } from './SiteFilePanel';
 import ContentShareModal from './ContentShareModal';
 import AiAssistPanel from './AiAssistPanel';
 import AiIcon from './AiIcon';
-import ReferencePanel from './ReferencePanel';
 import {
   createSiteApi,
   DEFAULT_USER_SITES_STORAGE_KEY,
@@ -71,21 +88,6 @@ import {
 import { extractSelectionFromContent } from './aiSelection';
 import { mergeGeneratedPackage } from './aiContract';
 import { installAiSiteMock, uninstallAiSiteMock, AI_MOCK_HOST } from './aiSiteMock';
-import {
-  HIGHLIGHT_DURATION_MS,
-  handlePreviewLocate,
-  measureHighlightRects,
-  rectsRelativeTo,
-  resolveElementsFromEditorPosition,
-  resolveSourceFromPoint,
-  findSameSourceElements,
-  findParentLiveSourceElement,
-  unionRects,
-  revealEditorPosition,
-  scrollElementsIntoView
-} from './previewLocate';
-import { PropsEditor, ScopeEditor, validatePropsRows, validateScopeRows } from './ParamsEditor';
-import { createRowId, getEmptyDefaultValue } from './paramRows';
 import workspaceStyle from './workspace.module.scss';
 import HistoryPanel from './HistoryPanel';
 import { useEditorHistory } from './useEditorHistory';
@@ -237,6 +239,8 @@ const LiveComponentEditorCore = withLocale(
           siteActionsOpen = true,
           userSitesStorageKey = DEFAULT_USER_SITES_STORAGE_KEY,
           transformContentUrl = null,
+          /** 兼容旧宿主的签名头来源；新宿主走全局 fetch/EventSource 拦截，无需传入 */
+          getSignatureHeaders = null,
           enableSourceLocate = true,
           packageInfo,
           history = true,
@@ -1535,6 +1539,7 @@ const LiveComponentEditorCore = withLocale(
             siteActionsOpen={siteActionsOpen}
             userSitesStorageKey={resolvedUserSitesKey}
             transformContentUrl={transformContentUrl}
+            getSignatureHeaders={getSignatureHeaders}
             currentFile={currentFile}
             onOpenFile={onOpenFile}
             onCurrentFileChange={setCurrentFile}
@@ -1681,6 +1686,7 @@ const LiveComponentEditorCore = withLocale(
                 defaultName={`untitled${fileExtension}`}
                 sites={mergedSites}
                 defaultHost={currentFile?.siteHost || mergedSites[0]?.host}
+                getSignatureHeaders={getSignatureHeaders}
                 onCancel={() => setSaveAsOpen(false)}
                 onOk={handleSaveAs}
               />
@@ -1693,6 +1699,7 @@ const LiveComponentEditorCore = withLocale(
                 fileId={currentFile?.id}
                 fileName={currentFile?.name}
                 transformContentUrl={transformContentUrl}
+                getSignatureHeaders={getSignatureHeaders}
                 onCancel={() => setContentShareOpen(false)}
               />
             )}

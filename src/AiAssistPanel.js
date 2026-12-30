@@ -27,13 +27,22 @@ const AiAssistPanel = ({ siteHost, pkg, libs, selection, limitToSelection, onLim
   const [streamingFiles, setStreamingFiles] = useState([]);
   const sseRef = useRef(null);
   const listRef = useRef(null);
+  const mountedRef = useRef(true);
+  const runIdRef = useRef(0);
 
   const stopStream = useRefCallback(() => {
+    runIdRef.current += 1;
     sseRef.current?.close?.();
     sseRef.current = null;
   });
 
-  useEffect(() => () => stopStream(), [stopStream]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopStream();
+    };
+  }, [stopStream]);
 
   useEffect(() => {
     if (listRef.current) {
@@ -60,12 +69,17 @@ const AiAssistPanel = ({ siteHost, pkg, libs, selection, limitToSelection, onLim
       return;
     }
     stopStream();
+    const runId = runIdRef.current;
+    const isActive = () => mountedRef.current && runIdRef.current === runId;
     setLoading(true);
     setStreamingText('');
     setStreamingFiles([]);
     try {
       const api = createSiteApi(siteHost);
       const { streamToken } = await api.aiStart(buildPayload(mode, nextMessages));
+      if (!isActive()) {
+        return;
+      }
       if (!streamToken) {
         throw new Error('missing streamToken');
       }
@@ -75,6 +89,9 @@ const AiAssistPanel = ({ siteHost, pkg, libs, selection, limitToSelection, onLim
         url: `${String(siteHost).replace(/\/$/, '')}/ai/stream`,
         params: { token: streamToken },
         onMessage: parsed => {
+          if (!isActive()) {
+            return;
+          }
           state = applyAiStreamEvent(state, parsed);
           if (state.streamingFiles.length) {
             setStreamingFiles([...state.streamingFiles]);
@@ -90,15 +107,29 @@ const AiAssistPanel = ({ siteHost, pkg, libs, selection, limitToSelection, onLim
             stopStream();
           }
         },
-        onError: () => {
+        onError: error => {
+          if (!isActive()) {
+            return;
+          }
           setLoading(false);
+          setStreamingText('');
           setStreamingFiles([]);
+          const reason = typeof error === 'string' ? error : error?.message || '';
+          setMessages(prev => [...prev, { role: 'assistant', content: formatMessage({ id: 'AiMsgFail' }, { msg: reason }) }]);
           stopStream();
         }
       });
+      if (!isActive()) {
+        client?.close?.();
+        return;
+      }
       sseRef.current = client;
     } catch (e) {
+      if (!isActive()) {
+        return;
+      }
       setLoading(false);
+      setStreamingText('');
       setStreamingFiles([]);
       setMessages(prev => [...prev, { role: 'assistant', content: formatMessage({ id: 'AiMsgFail' }, { msg: e.message || '' }) }]);
     }
